@@ -163,15 +163,8 @@ fun AppDrawerScreen(
             showSettings = ui.showSettings,
             position = pos,
             title = settings.toolbarTitle,
-            showPattern = settings.layoutMode == "freescreen",
-            patternMode = ui.patternMode,
-            showDistribute = (settings.layoutMode == "freescreen") && (ui.selection.size > 2),
-            selectionActive = ui.selection.isNotEmpty(),
             onModeChange = ui::selectMode,
             onSettingsToggle = ui::toggleSettings,
-            onPatternToggle = ui::togglePattern,
-            onDistribute = { ui.showDistribute = true },
-            onBlanketSet = { ui.showBlanketSet = true }
         )
     }
 
@@ -254,7 +247,17 @@ fun AppDrawerScreen(
                     },
                     onGuidesChanged = { updatedGuides ->
                         scope.launch { context.saveGuideLines(updatedGuides) }
-                    }
+                    },
+                    editToolbar = { EditToolbar(
+                        showPattern = settings.layoutMode == "freescreen",
+                        patternMode = ui.patternMode,
+                        showDistribute = (settings.layoutMode == "freescreen") && (ui.selection.size > 2),
+                        selectionActive = ui.selection.isNotEmpty(),
+//                        onStateChanged = TODO(),
+                        onPatternToggle = ui::togglePattern,
+                        onDistribute = { ui.showDistribute = true },
+                        onBlanketSet = { ui.showBlanketSet = true }
+                    ) }
                 )
 
                 else -> {

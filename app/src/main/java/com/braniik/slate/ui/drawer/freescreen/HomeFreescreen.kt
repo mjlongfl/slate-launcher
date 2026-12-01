@@ -35,7 +35,8 @@ fun HomeFreescreen(
     onLongPress: (HomeScreenApp) -> Unit = {},
     onSwipeUp: (() -> Unit)? = null,
     onPositionsChanged: (Map<String, Offset>) -> Unit,
-    onGuidesChanged: (List<GuideLine>) -> Unit
+    onGuidesChanged: (List<GuideLine>) -> Unit,
+    editToolbar: @Composable () -> Unit
 ) {
     val density = LocalDensity.current
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -100,5 +101,8 @@ fun HomeFreescreen(
                 onGuidesChanged = onGuidesChanged
             )
         }
+
+        if (editing)
+            editToolbar()
     }
 }

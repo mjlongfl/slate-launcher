@@ -13,7 +13,7 @@ val keystoreProperties = Properties().apply {
 android {
     namespace = "com.braniik.slate"
     compileSdk {
-        version = release(36) {
+        version = release(37) {
             minorApiLevel = 1
         }
     }

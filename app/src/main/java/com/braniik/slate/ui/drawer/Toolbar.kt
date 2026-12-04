@@ -1,8 +1,12 @@
 package com.braniik.slate.ui.drawer
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -14,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,26 +39,29 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +69,8 @@ import com.braniik.slate.data.LocalToolbarTextColor
 import com.composables.icons.lucide.AlignHorizontalDistributeCenter
 import com.composables.icons.lucide.Lucide
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun Toolbar(
@@ -245,8 +253,13 @@ fun EditToolbar(
     var toolbarSize by remember { mutableStateOf(IntSize.Zero) }
     var handleBoundsInBox by remember { mutableStateOf(Rect.Zero) }
     var boxPositionInRoot by remember { mutableStateOf(Offset.Zero) }
+    var pendingAnchorCenter by remember { mutableStateOf<Offset?>(null) }
 
-    // Persist normalized Offset (0f..1f) and orientation across configuration changes
+    var pivotFraction by remember { mutableStateOf(TransformOrigin.Center) }
+    val toolbarSweepAngle = remember { Animatable(0f) }
+    var isContentBlurred by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+
     var fractionOffset by rememberSaveable(initialFractionOffset, saver = OffsetSaver) {
         mutableStateOf(
             Offset(
@@ -258,6 +271,9 @@ fun EditToolbar(
     var isVertical by rememberSaveable(initialIsVertical) {
         mutableStateOf(initialIsVertical)
     }
+    var iconsAreVertical by rememberSaveable(initialIsVertical) {
+        mutableStateOf(initialIsVertical)
+    }
     val currentOnStateChanged by rememberUpdatedState(onStateChanged)
 
     BoxWithConstraints(
@@ -267,67 +283,142 @@ fun EditToolbar(
                 boxPositionInRoot = coordinates.positionInRoot()
             }
             .pointerInput(Unit) {
-                detectTapGestures { tapOffset ->
-                    if (handleBoundsInBox.contains(tapOffset)) {
-                        isVertical = !isVertical
-                        currentOnStateChanged(fractionOffset, isVertical)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!handleBoundsInBox.contains(down.position)) {
+                        return@awaitEachGesture
+                    }
+
+                    down.consume()
+                    var totalMovement = Offset.Zero
+                    var isDragging = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+
+                        if (!change.pressed) {
+                            if (!isDragging) {
+                                val nextIsVertical = !isVertical
+                                val startAngle = if (nextIsVertical) -90f else 90f
+
+                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    // 1. Immediately blur action icons & set initial sweep angle
+                                    isContentBlurred = true
+                                    toolbarSweepAngle.snapTo(startAngle)
+                                    pendingAnchorCenter = handleBoundsInBox.center
+                                    isVertical = nextIsVertical
+
+                                    // 2. Rotate toolbar with animation
+                                    toolbarSweepAngle.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                                    )
+
+                                    // 3. Snap action icons upright & immediately remove blur
+                                    iconsAreVertical = nextIsVertical
+                                    isContentBlurred = false
+                                }
+                            } else {
+                                currentOnStateChanged(fractionOffset, isVertical)
+                            }
+                            break
+                        }
+
+                        val dragAmount = change.positionChange()
+                        totalMovement += dragAmount
+
+                        if (!isDragging && totalMovement.getDistance() > viewConfiguration.touchSlop) {
+                            isDragging = true
+                        }
+
+                        if (isDragging) {
+                            change.consume()
+
+                            val parentWidthPx = size.width.toFloat()
+                            val parentHeightPx = size.height.toFloat()
+                            val maxX = (parentWidthPx - toolbarSize.width).coerceAtLeast(0f)
+                            val maxY = (parentHeightPx - toolbarSize.height).coerceAtLeast(0f)
+
+                            val currentX = (fractionOffset.x * maxX + dragAmount.x).coerceIn(0f, maxX)
+                            val currentY = (fractionOffset.y * maxY + dragAmount.y).coerceIn(0f, maxY)
+
+                            fractionOffset = Offset(
+                                x = if (maxX > 0f) currentX / maxX else 0f,
+                                y = if (maxY > 0f) currentY / maxY else 0f
+                            )
+                        }
                     }
                 }
-            }
-            .pointerInput(Unit) {
-                val parentWidthPx = size.width.toFloat()
-                val parentHeightPx = size.height.toFloat()
-                var isDraggingHandle = false
-
-                detectDragGestures(
-                    onDragStart = { startOffset ->
-                        isDraggingHandle = handleBoundsInBox.contains(startOffset)
-                    },
-                    onDragEnd = {
-                        if (isDraggingHandle) {
-                            isDraggingHandle = false
-                            currentOnStateChanged(fractionOffset, isVertical)
-                        }
-                    },
-                    onDragCancel = {
-                        if (isDraggingHandle) {
-                            isDraggingHandle = false
-                            currentOnStateChanged(fractionOffset, isVertical)
-                        }
-                    },
-                    onDrag = { change, dragAmount ->
-                        if (!isDraggingHandle) return@detectDragGestures
-                        change.consume()
-
-                        val maxX = (parentWidthPx - toolbarSize.width).coerceAtLeast(0f)
-                        val maxY = (parentHeightPx - toolbarSize.height).coerceAtLeast(0f)
-
-                        val currentX = (fractionOffset.x * maxX + dragAmount.x).coerceIn(0f, maxX)
-                        val currentY = (fractionOffset.y * maxY + dragAmount.y).coerceIn(0f, maxY)
-
-                        fractionOffset = Offset(
-                            x = if (maxX > 0f) currentX / maxX else 0f,
-                            y = if (maxY > 0f) currentY / maxY else 0f
-                        )
-                    }
-                )
             }
     ) {
         val parentWidthPx = constraints.maxWidth.toFloat()
         val parentHeightPx = constraints.maxHeight.toFloat()
 
-        val maxX = (parentWidthPx - toolbarSize.width).coerceAtLeast(0f)
-        val maxY = (parentHeightPx - toolbarSize.height).coerceAtLeast(0f)
+        val actionIconRotation = when {
+            isVertical && !iconsAreVertical -> 90f
+            !isVertical && iconsAreVertical -> -90f
+            else -> 0f
+        }
+
+        val contentBlurModifier = if (isContentBlurred) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(6.dp)
+            } else {
+                Modifier.graphicsLayer { alpha = 0.5f }
+            }
+        } else {
+            Modifier
+        }
 
         val toolbarModifier = Modifier
-            .onSizeChanged { newSize ->
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val newSize = IntSize(placeable.width, placeable.height)
+                val newMaxX = (parentWidthPx - newSize.width).coerceAtLeast(0f)
+                val newMaxY = (parentHeightPx - newSize.height).coerceAtLeast(0f)
+
+                val targetCenter = pendingAnchorCenter
+                val placeX: Float
+                val placeY: Float
+
+                if (targetCenter != null) {
+                    pendingAnchorCenter = null
+
+                    val oldMaxX = (parentWidthPx - toolbarSize.width).coerceAtLeast(0f)
+                    val oldMaxY = (parentHeightPx - toolbarSize.height).coerceAtLeast(0f)
+                    val oldTopLeft = Offset(fractionOffset.x * oldMaxX, fractionOffset.y * oldMaxY)
+
+                    val handleOffset = targetCenter - oldTopLeft
+                    val rotatedHandleOffset = Offset(x = handleOffset.y, y = handleOffset.x)
+
+                    placeX = (targetCenter.x - rotatedHandleOffset.x).coerceIn(0f, newMaxX)
+                    placeY = (targetCenter.y - rotatedHandleOffset.y).coerceIn(0f, newMaxY)
+
+                    pivotFraction = TransformOrigin(
+                        pivotFractionX = if (newSize.width > 0) rotatedHandleOffset.x / newSize.width else 0.5f,
+                        pivotFractionY = if (newSize.height > 0) rotatedHandleOffset.y / newSize.height else 0.5f
+                    )
+
+                    fractionOffset = Offset(
+                        x = if (newMaxX > 0f) placeX / newMaxX else 0f,
+                        y = if (newMaxY > 0f) placeY / newMaxY else 0f
+                    )
+                    currentOnStateChanged(fractionOffset, isVertical)
+                } else {
+                    placeX = fractionOffset.x * newMaxX
+                    placeY = fractionOffset.y * newMaxY
+                }
+
                 toolbarSize = newSize
+
+                layout(placeable.width, placeable.height) {
+                    placeable.placeRelative(placeX.roundToInt(), placeY.roundToInt())
+                }
             }
-            .offset {
-                IntOffset(
-                    x = (fractionOffset.x * maxX).roundToInt(),
-                    y = (fractionOffset.y * maxY).roundToInt()
-                )
+            .graphicsLayer {
+                transformOrigin = pivotFraction
+                rotationZ = toolbarSweepAngle.value
             }
 
         val dragHandle: @Composable () -> Unit = {
@@ -346,15 +437,19 @@ fun EditToolbar(
         }
 
         val toolbarActions: @Composable () -> Unit = {
-            ToolbarIcon(Icons.Filled.BorderInner, "guide patterns", patternMode, enabled = showPattern) { onPatternToggle() }
-            ToolbarIcon(Lucide.AlignHorizontalDistributeCenter, "distribute", active = showDistribute, enabled = showDistribute) { onDistribute() }
+            val iconModifier = Modifier
+                .rotate(actionIconRotation)
+                .then(contentBlurModifier)
+
+            ToolbarIcon(Icons.Filled.BorderInner, "guide patterns", patternMode, enabled = showPattern, iconModifier = iconModifier) { onPatternToggle() }
+            ToolbarIcon(Lucide.AlignHorizontalDistributeCenter, "distribute", active = showDistribute, enabled = showDistribute, iconModifier = iconModifier) { onDistribute() }
             ToolbarIcon(
                 Icons.Filled.Tune,
                 if (selectionActive) "edit selection" else "blanket set",
-                selectionActive
+                selectionActive,
+                iconModifier = iconModifier
             ) { onBlanketSet() }
         }
-
         if (isVertical) {
             VerticalFloatingToolbar(
                 expanded = true,
@@ -372,6 +467,30 @@ fun EditToolbar(
                 toolbarActions()
             }
         }
+    }
+}
+
+@Composable
+private fun ToolbarIcon(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    enabled: Boolean = true,
+    iconModifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val foreground = LocalToolbarTextColor.current
+    val tint by animateColorAsState(
+        if (active) foreground else foreground.copy(alpha = 0.55f),
+        label = "toolbar_$label"
+    )
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(20.dp).then(iconModifier)
+        )
     }
 }
 

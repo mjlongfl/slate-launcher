@@ -29,14 +29,14 @@ fun HomeFreescreen(
     guideLines: List<GuideLine>,
     patternMode: Boolean = false,
     selection: Set<String> = emptySet(),
-    onMeasured: (String, Size) -> Unit = {} as (String, Size) -> Unit,
+    onMeasured: (String, Size) -> Unit = { _, _ -> },
     onSelectionChanged: (Set<String>) -> Unit = {},
     onTap: (HomeScreenApp) -> Unit,
     onLongPress: (HomeScreenApp) -> Unit = {},
     onSwipeUp: (() -> Unit)? = null,
     onPositionsChanged: (Map<String, Offset>) -> Unit,
     onGuidesChanged: (List<GuideLine>) -> Unit,
-    editToolbar: @Composable () -> Unit
+    editToolbar: @Composable (visible: Boolean) -> Unit
 ) {
     val density = LocalDensity.current
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -102,7 +102,6 @@ fun HomeFreescreen(
             )
         }
 
-        if (editing)
-            editToolbar()
+        editToolbar(editing)
     }
 }

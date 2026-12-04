@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -156,6 +157,7 @@ fun AppDrawerScreen(
 
     val pos = settings.toolbarPosition
     val sideToolbar = pos == "left" || pos == "right"
+    var editIconCenter by remember { mutableStateOf<Offset?>(null) }
 
     val toolbar: @Composable () -> Unit = {
         if (ui.mode != HomeMode.SEARCHING) Toolbar(
@@ -165,6 +167,7 @@ fun AppDrawerScreen(
             title = settings.toolbarTitle,
             onModeChange = ui::selectMode,
             onSettingsToggle = ui::toggleSettings,
+            onEditIconPositioned = { center -> editIconCenter = center }
         )
     }
 
@@ -248,16 +251,20 @@ fun AppDrawerScreen(
                     onGuidesChanged = { updatedGuides ->
                         scope.launch { context.saveGuideLines(updatedGuides) }
                     },
-                    editToolbar = { EditToolbar(
-                        showPattern = settings.layoutMode == "freescreen",
-                        patternMode = ui.patternMode,
-                        showDistribute = (settings.layoutMode == "freescreen") && (ui.selection.size > 2),
-                        selectionActive = ui.selection.isNotEmpty(),
-//                        onStateChanged = TODO(),
-                        onPatternToggle = ui::togglePattern,
-                        onDistribute = { ui.showDistribute = true },
-                        onBlanketSet = { ui.showBlanketSet = true }
-                    ) }
+                    editToolbar = { visible ->
+                        EditToolbar(
+                            visible = visible,
+                            initialCenterInRoot = editIconCenter,
+                            initialIsVertical = sideToolbar,
+                            showPattern = settings.layoutMode == "freescreen",
+                            patternMode = ui.patternMode,
+                            showDistribute = (settings.layoutMode == "freescreen") && (ui.selection.size > 2),
+                            selectionActive = ui.selection.isNotEmpty(),
+                            onPatternToggle = ui::togglePattern,
+                            onDistribute = { ui.showDistribute = true },
+                            onBlanketSet = { ui.showBlanketSet = true }
+                        )
+                    }
                 )
 
                 else -> {

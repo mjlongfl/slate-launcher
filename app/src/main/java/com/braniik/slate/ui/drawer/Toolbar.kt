@@ -530,7 +530,8 @@ fun EditToolbar(
             ToolbarIcon(
                 Icons.Filled.Tune,
                 if (selectionActive) "edit selection" else "blanket set",
-                selectionActive,
+                active = true,
+                enabled = true,
                 iconModifier = iconModifier
             ) { onBlanketSet() }
         }

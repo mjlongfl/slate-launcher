@@ -111,15 +111,9 @@ internal fun FreescreenIcon(
                     else -> Modifier
                 }
             )
-            .pointerInput(homeApp.key) {
-                detectTapGestures(
-                    onLongPress = { onLongPress() },
-                    onTap = { onTap() }
-                )
-            }
             .then(
                 if (mode == HomeMode.EDITING) {
-                    Modifier.pointerInput(homeApp.key) {
+                    Modifier.pointerInput(homeApp.key, mode) {
                         val snapX = AxisSnap()
                         val snapY = AxisSnap()
                         var dragStartX = 0f
@@ -175,6 +169,12 @@ internal fun FreescreenIcon(
                     }
                 } else Modifier
             )
+            .pointerInput(homeApp.key) {
+                detectTapGestures(
+                    onLongPress = { onLongPress() },
+                    onTap = { onTap() }
+                )
+            }
             .padding(ICON_PADDING_DP.dp)
     ) {
         Image(

@@ -264,7 +264,8 @@ fun EditToolbar(
     onBlanketSet: () -> Unit
 ) {
     var toolbarSize by remember { mutableStateOf(IntSize.Zero) }
-    var handleBoundsInBox by remember { mutableStateOf(Rect.Zero) }
+    var toolbarPositionInRoot by remember { mutableStateOf(Offset.Zero) }
+    var handleBoundsInToolbar by remember { mutableStateOf(Rect.Zero) }
     var boxPositionInRoot by remember { mutableStateOf(Offset.Zero) }
     var containerSizePx by remember { mutableStateOf(Offset.Zero) }
     var isBoxPositioned by remember { mutableStateOf(false) }
@@ -277,11 +278,9 @@ fun EditToolbar(
     var pivotFraction by remember { mutableStateOf(TransformOrigin.Center) }
     val toolbarSweepAngle = remember { Animatable(0f) }
     val entranceScale = remember { Animatable(0f) }
-
     var exitTravelDelta by remember { mutableStateOf(Offset.Zero) }
     var isContentBlurred by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
-
     var fractionOffset by rememberSaveable(initialFractionOffset, saver = OffsetSaver) {
         mutableStateOf(
             Offset(
@@ -296,10 +295,8 @@ fun EditToolbar(
     var iconsAreVertical by rememberSaveable(initialIsVertical) {
         mutableStateOf(initialIsVertical)
     }
-
     LaunchedEffect(visible, isBoxPositioned) {
         if (!isBoxPositioned) return@LaunchedEffect
-
         if (visible) {
             exitTravelDelta = Offset.Zero
             if (initialCenterInRoot == null) {
@@ -326,24 +323,20 @@ fun EditToolbar(
             } else {
                 Offset.Zero
             }
-
             entranceScale.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
             )
-
             exitTravelDelta = Offset.Zero
             needsInitialCentering = initialCenterInRoot != null
             isVertical = initialIsVertical
             iconsAreVertical = initialIsVertical
         }
     }
-
     if (!visible && entranceScale.value == 0f) {
         isBoxPositioned = false
         return
     }
-
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -351,83 +344,15 @@ fun EditToolbar(
                 boxPositionInRoot = coordinates.positionInRoot()
                 isBoxPositioned = true
             }
-            .pointerInput(visible) {
-                if (!visible) return@pointerInput
-
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (!handleBoundsInBox.contains(down.position)) {
-                        return@awaitEachGesture
-                    }
-
-                    down.consume()
-                    var totalMovement = Offset.Zero
-                    var isDragging = false
-
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-
-                        if (!change.pressed) {
-                            if (!isDragging) {
-                                val nextIsVertical = !isVertical
-                                val startAngle = if (nextIsVertical) -90f else 90f
-
-                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    isContentBlurred = true
-                                    toolbarSweepAngle.snapTo(startAngle)
-                                    pendingAnchorCenter = handleBoundsInBox.center
-                                    isVertical = nextIsVertical
-
-                                    toolbarSweepAngle.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                                    )
-
-                                    iconsAreVertical = nextIsVertical
-                                    isContentBlurred = false
-                                }
-                            }
-                            break
-                        }
-
-                        val dragAmount = change.positionChange()
-                        totalMovement += dragAmount
-
-                        if (!isDragging && totalMovement.getDistance() > viewConfiguration.touchSlop) {
-                            isDragging = true
-                        }
-
-                        if (isDragging) {
-                            change.consume()
-
-                            val parentWidthPx = size.width.toFloat()
-                            val parentHeightPx = size.height.toFloat()
-                            val maxX = (parentWidthPx - toolbarSize.width).coerceAtLeast(0f)
-                            val maxY = (parentHeightPx - toolbarSize.height).coerceAtLeast(0f)
-
-                            val currentX = (fractionOffset.x * maxX + dragAmount.x).coerceIn(0f, maxX)
-                            val currentY = (fractionOffset.y * maxY + dragAmount.y).coerceIn(0f, maxY)
-
-                            fractionOffset = Offset(
-                                x = if (maxX > 0f) currentX / maxX else 0f,
-                                y = if (maxY > 0f) currentY / maxY else 0f
-                            )
-                        }
-                    }
-                }
-            }
     ) {
         val parentWidthPx = constraints.maxWidth.toFloat()
         val parentHeightPx = constraints.maxHeight.toFloat()
         containerSizePx = Offset(parentWidthPx, parentHeightPx)
-
         val actionIconRotation = when {
             isVertical && !iconsAreVertical -> 90f
             !isVertical && iconsAreVertical -> -90f
             else -> 0f
         }
-
         val contentBlurModifier = if (isContentBlurred) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Modifier.blur(6.dp)
@@ -437,37 +362,29 @@ fun EditToolbar(
         } else {
             Modifier
         }
-
         val toolbarModifier = Modifier
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
                 val newSize = IntSize(placeable.width, placeable.height)
                 val newMaxX = (parentWidthPx - newSize.width).coerceAtLeast(0f)
                 val newMaxY = (parentHeightPx - newSize.height).coerceAtLeast(0f)
-
                 val targetCenter = pendingAnchorCenter
                 val placeX: Float
                 val placeY: Float
-
                 if (targetCenter != null) {
                     pendingAnchorCenter = null
-
                     val oldMaxX = (parentWidthPx - toolbarSize.width).coerceAtLeast(0f)
                     val oldMaxY = (parentHeightPx - toolbarSize.height).coerceAtLeast(0f)
                     val oldTopLeft =
                         Offset(fractionOffset.x * oldMaxX, fractionOffset.y * oldMaxY)
-
                     val handleOffset = targetCenter - oldTopLeft
                     val rotatedHandleOffset = Offset(x = handleOffset.y, y = handleOffset.x)
-
                     placeX = (targetCenter.x - rotatedHandleOffset.x).coerceIn(0f, newMaxX)
                     placeY = (targetCenter.y - rotatedHandleOffset.y).coerceIn(0f, newMaxY)
-
                     pivotFraction = TransformOrigin(
                         pivotFractionX = if (newSize.width > 0) rotatedHandleOffset.x / newSize.width else 0.5f,
                         pivotFractionY = if (newSize.height > 0) rotatedHandleOffset.y / newSize.height else 0.5f
                     )
-
                     fractionOffset = Offset(
                         x = if (newMaxX > 0f) placeX / newMaxX else 0f,
                         y = if (newMaxY > 0f) placeY / newMaxY else 0f
@@ -496,6 +413,61 @@ fun EditToolbar(
                     placeable.placeRelative(placeX.roundToInt(), placeY.roundToInt())
                 }
             }
+            .onGloballyPositioned { coordinates ->
+                toolbarPositionInRoot = coordinates.positionInRoot()
+            }
+            .pointerInput(visible) {
+                if (!visible) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!handleBoundsInToolbar.contains(down.position)) {
+                        return@awaitEachGesture
+                    }
+                    down.consume()
+                    var totalMovement = Offset.Zero
+                    var isDragging = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (!isDragging) {
+                                val nextIsVertical = !isVertical
+                                val startAngle = if (nextIsVertical) -90f else 90f
+                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    isContentBlurred = true
+                                    toolbarSweepAngle.snapTo(startAngle)
+                                    val toolbarTopLeftInBox = toolbarPositionInRoot - boxPositionInRoot
+                                    pendingAnchorCenter = toolbarTopLeftInBox + handleBoundsInToolbar.center
+                                    isVertical = nextIsVertical
+                                    toolbarSweepAngle.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                                    )
+                                    iconsAreVertical = nextIsVertical
+                                    isContentBlurred = false
+                                }
+                            }
+                            break
+                        }
+                        val dragAmount = change.positionChange()
+                        totalMovement += dragAmount
+                        if (!isDragging && totalMovement.getDistance() > viewConfiguration.touchSlop) {
+                            isDragging = true
+                        }
+                        if (isDragging) {
+                            change.consume()
+                            val maxX = (parentWidthPx - toolbarSize.width).coerceAtLeast(0f)
+                            val maxY = (parentHeightPx - toolbarSize.height).coerceAtLeast(0f)
+                            val currentX = (fractionOffset.x * maxX + dragAmount.x).coerceIn(0f, maxX)
+                            val currentY = (fractionOffset.y * maxY + dragAmount.y).coerceIn(0f, maxY)
+                            fractionOffset = Offset(
+                                x = if (maxX > 0f) currentX / maxX else 0f,
+                                y = if (maxY > 0f) currentY / maxY else 0f
+                            )
+                        }
+                    }
+                }
+            }
             .graphicsLayer {
                 val scale = entranceScale.value
                 val exitProgress = (1f - scale).coerceIn(0f, 1f)
@@ -517,7 +489,7 @@ fun EditToolbar(
                     .rotate(if (isVertical) 90f else 0f)
                     .onGloballyPositioned { coordinates ->
                         val rootBounds = coordinates.boundsInRoot()
-                        handleBoundsInBox = rootBounds.translate(-boxPositionInRoot)
+                        handleBoundsInToolbar = rootBounds.translate(-toolbarPositionInRoot)
                     }
             )
         }
@@ -554,7 +526,6 @@ fun EditToolbar(
         }
     }
 }
-
 @Composable
 private fun ToolbarIcon(
     icon: ImageVector,

@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    id("org.jetbrains.kotlinx.kover") version "0.9.11"
 }
 
 val keystoreProperties = Properties().apply {
@@ -93,4 +94,22 @@ dependencies {
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
+
+kover {
+    reports {
+        filters {
+            excludes {
+                // Exclude Android generated classes and Compose previews
+                classes(
+                    "*.BuildConfig",
+                    "*.R",
+                    "*.R$*",
+                    "*.*Preview*",
+                    "*.*_Factory*",
+                    "*.*Hilt_*"
+                )
+            }
+        }
+    }
 }
